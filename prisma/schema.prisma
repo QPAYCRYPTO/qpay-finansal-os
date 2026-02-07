@@ -1,0 +1,458 @@
+datasource db {
+  provider = "postgresql"
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+/**
+ * ========== CORE LOOKUP MODELLERİ ==========
+ */
+
+model Region {
+  id   String @id @default(cuid())
+  code String @unique // UAE, KSA, TR, BR, EU, SG, HK, QA
+  name String
+
+  merchants Merchant[]
+  settings  MerchantSettings[]
+}
+
+model Chain {
+  id           String @id @default(cuid())
+  code         String @unique // TRON, BSC, ETH, BTC
+  name         String
+  nativeSymbol String
+
+  assets    Asset[]
+  providers ChainProvider[]
+}
+
+model ChainProvider {
+  id        String  @id @default(cuid())
+  chainId   String
+  chain     Chain   @relation(fields: [chainId], references: [id])
+  rpcUrl    String
+  status    String
+  lastBlock BigInt?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Asset {
+  code     String  @id
+  symbol   String
+  name     String
+  chainId  String
+  chain    Chain   @relation(fields: [chainId], references: [id])
+  decimals Int
+  isStable Boolean @default(false)
+  isActive Boolean @default(true)
+
+  checkouts         Checkout[]
+  payments          Payment[]
+  withdrawals       Withdrawal[]
+  vaults            Vault[]
+  ledgerEntries     LedgerEntry[]
+  subscriptionPlans SubscriptionPlan[] // ✅ YENİ
+}
+
+/**
+ * ========== MERCHANT & USER MODELLERİ ==========
+ */
+
+model Merchant {
+  id       String  @id @default(cuid())
+  name     String
+  email    String?
+  regionId String?
+  region   Region? @relation(fields: [regionId], references: [id])
+  language String  @default("en")
+  tier     String  @default("starter")
+  status   String  @default("pending")
+
+  planId String?
+  plan   Plan?   @relation(fields: [planId], references: [id])
+
+  users             MerchantUser[]
+  customers         Customer[]
+  checkouts         Checkout[]
+  invoices          Invoice[]
+  subscriptions     Subscription[]
+  subscriptionPlans SubscriptionPlan[] // ✅ YENİ
+  payments          Payment[]
+  refunds           Refund[]
+  withdrawals       Withdrawal[]
+  vaults            Vault[]
+  webhooks          Webhook[]
+  apiKeys           ApiKey[]
+  settings          MerchantSettings?
+  policy            MerchantPolicy?
+  auditLogs         AuditLog[]
+  riskFlags         RiskFlag[]
+  ledgerEntries     LedgerEntry[] // ✅ YENİ
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model MerchantUser {
+  id         String   @id @default(cuid())
+  merchantId String
+  merchant   Merchant @relation(fields: [merchantId], references: [id])
+
+  email String
+  role  String // owner, admin, viewer, finance...
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model MerchantSettings {
+  id         String   @id @default(cuid())
+  merchantId String   @unique
+  merchant   Merchant @relation(fields: [merchantId], references: [id])
+
+  regionId String?
+  region   Region? @relation(fields: [regionId], references: [id])
+
+  language         String  @default("en")
+  timezone         String?
+  defaultAssetCode String?
+  defaultChainCode String?
+  branding         Json?
+  features         Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/**
+ * ========== CUSTOMER & BILLING ==========
+ */
+
+model Customer {
+  id         String   @id @default(cuid())
+  merchantId String
+  merchant   Merchant @relation(fields: [merchantId], references: [id])
+
+  email     String?
+  phone     String?
+  country   String?
+  riskScore Int?
+  status    String  @default("active")
+
+  checkouts     Checkout[]
+  invoices      Invoice[]
+  subscriptions Subscription[]
+  payments      Payment[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Invoice {
+  id         String   @id @default(cuid())
+  merchantId String
+  merchant   Merchant @relation(fields: [merchantId], references: [id])
+
+  customerId String?
+  customer   Customer? @relation(fields: [customerId], references: [id])
+
+  currency    String // USD, EUR, TRY, BRL, AED...
+  totalAtomic BigInt
+  dueDate     DateTime?
+  status      String // draft, sent, partial, paid, overdue, cancelled
+  metadata    Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  payments Payment[]
+}
+
+model Plan {
+  id            String @id @default(cuid())
+  name          String
+  priceAtomic   BigInt
+  billingPeriod String // monthly, yearly
+  limits        Json?
+
+  merchants Merchant[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/**
+ * ========== CHECKOUT / PAYMENT / SUBSCRIPTION ==========
+ */
+
+model Checkout {
+  id         String   @id @default(cuid())
+  merchantId String
+  merchant   Merchant @relation(fields: [merchantId], references: [id])
+
+  customerId String?
+  customer   Customer? @relation(fields: [customerId], references: [id])
+
+  amountAtomic BigInt
+  assetCode    String
+  asset        Asset  @relation(fields: [assetCode], references: [code])
+
+  expiresAt DateTime?
+  status    String // created, pending, confirmed, settled, expired, cancelled
+
+  payments Payment[]
+  metadata Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Payment {
+  id         String   @id @default(cuid())
+  merchantId String
+  merchant   Merchant @relation(fields: [merchantId], references: [id])
+
+  checkoutId String?
+  checkout   Checkout? @relation(fields: [checkoutId], references: [id])
+
+  customerId String?
+  customer   Customer? @relation(fields: [customerId], references: [id])
+
+  invoiceId String?
+  invoice   Invoice? @relation(fields: [invoiceId], references: [id])
+
+  assetCode String
+  asset     Asset  @relation(fields: [assetCode], references: [code])
+
+  chainCode     String
+  txHash        String?
+  amountAtomic  BigInt
+  confirmations Int     @default(0)
+  status        String // detected, pending, confirmed, settled, failed
+
+  refunds       Refund[]
+  ledgerEntries LedgerEntry[]
+  riskFlags     RiskFlag[]
+
+  observedAt DateTime?
+  settledAt  DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+}
+
+model SubscriptionPlan {
+  id         String   @id @default(cuid())
+  merchantId String
+  merchant   Merchant @relation(fields: [merchantId], references: [id])
+
+  name         String
+  interval     String // daily, weekly, monthly, yearly
+  amountAtomic BigInt
+  assetCode    String?
+  asset        Asset?  @relation(fields: [assetCode], references: [code])
+
+  subscriptions Subscription[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Subscription {
+  id         String   @id @default(cuid())
+  merchantId String
+  merchant   Merchant @relation(fields: [merchantId], references: [id])
+
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id])
+
+  planId String
+  plan   SubscriptionPlan @relation(fields: [planId], references: [id])
+
+  nextBillingAt DateTime?
+  status        String // active, paused, cancelled, expired
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Refund {
+  id         String   @id @default(cuid())
+  merchantId String
+  merchant   Merchant @relation(fields: [merchantId], references: [id])
+
+  paymentId String
+  payment   Payment @relation(fields: [paymentId], references: [id])
+
+  amountAtomic BigInt
+  method       String // asset_return, stable_convert, store_credit
+  status       String // requested, approved, processing, completed, failed, rejected
+  reason       String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/**
+ * ========== TREASURY / LEDGER ==========
+ */
+
+model Vault {
+  id         String   @id @default(cuid())
+  merchantId String
+  merchant   Merchant @relation(fields: [merchantId], references: [id])
+
+  type      String // operational, treasury, risk
+  assetCode String
+  asset     Asset  @relation(fields: [assetCode], references: [code])
+
+  balanceAtomic BigInt        @default(0)
+  ledgerEntries LedgerEntry[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Withdrawal {
+  id         String   @id @default(cuid())
+  merchantId String
+  merchant   Merchant @relation(fields: [merchantId], references: [id])
+
+  assetCode String
+  asset     Asset  @relation(fields: [assetCode], references: [code])
+
+  chainCode    String
+  toAddress    String
+  amountAtomic BigInt
+  feeAtomic    BigInt
+  status       String // requested, pending, broadcasting, confirmed, completed, failed
+  policy       Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+enum PolicyMode {
+  STRICT
+  STANDARD
+  TRUSTED
+  VIP
+}
+
+model MerchantPolicy {
+  id         String   @id @default(cuid())
+  merchantId String   @unique
+  merchant   Merchant @relation(fields: [merchantId], references: [id])
+
+  policyMode        PolicyMode
+  singleLimitAtomic BigInt?
+  payoutChains      String[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model LedgerEntry {
+  id         String   @id @default(cuid())
+  merchantId String
+  merchant   Merchant @relation(fields: [merchantId], references: [id])
+
+  assetCode String
+  asset     Asset  @relation(fields: [assetCode], references: [code])
+
+  account      String // vault_operational, vault_treasury vs.
+  side         String // debit, credit
+  amountAtomic BigInt
+  txType       String // PAYMENT_IN, WITHDRAWAL_OUT, FEE, FX_CONVERT...
+  referenceId  String?
+
+  paymentId String?
+  payment   Payment? @relation(fields: [paymentId], references: [id])
+
+  vaultId String?
+  vault   Vault?  @relation(fields: [vaultId], references: [id])
+
+  createdAt DateTime @default(now())
+}
+
+/**
+ * ========== WEBHOOK / API KEYS ==========
+ */
+
+model Webhook {
+  id         String   @id @default(cuid())
+  merchantId String
+  merchant   Merchant @relation(fields: [merchantId], references: [id])
+
+  url    String
+  secret String
+  events Json
+
+  deliveries WebhookDelivery[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model WebhookDelivery {
+  id        String  @id @default(cuid())
+  webhookId String
+  webhook   Webhook @relation(fields: [webhookId], references: [id])
+
+  payload     Json
+  attempts    Int       @default(0)
+  status      String
+  nextRetryAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model ApiKey {
+  id         String   @id @default(cuid())
+  merchantId String
+  merchant   Merchant @relation(fields: [merchantId], references: [id])
+
+  name       String
+  secretHash String
+  scopes     Json
+  lastUsedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/**
+ * ========== LOG / RISK ==========
+ */
+
+model AuditLog {
+  id         String    @id @default(cuid())
+  merchantId String?
+  merchant   Merchant? @relation(fields: [merchantId], references: [id])
+
+  action  String
+  actor   String?
+  ip      String?
+  payload Json?
+
+  createdAt DateTime @default(now())
+}
+
+model RiskFlag {
+  id         String   @id @default(cuid())
+  merchantId String
+  merchant   Merchant @relation(fields: [merchantId], references: [id])
+
+  paymentId String?
+  payment   Payment? @relation(fields: [paymentId], references: [id])
+
+  score  Int
+  reason String?
+
+  createdAt DateTime @default(now())
+}
